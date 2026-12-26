@@ -1867,7 +1867,11 @@
           <div class="form-grid">${select('ad-from', 'Current code', noid.length ? noid.map(c => [c.code, `${c.code} · ${c.name} · ${c.loc}`]) : [['', 'No temporary codes']], '')}
             <div class="field"><label for="ad-to">Real chauffeur code</label><input id="ad-to" inputmode="numeric"></div></div>
           <div class="field" style="margin-top:8px"><label for="ad-from-any">…or type any current code</label><input id="ad-from-any" placeholder="Leave empty to use the list"></div>
-          <div class="actions" style="margin-top:10px"><button class="btn btn-primary" id="ad-replace" type="button">Replace code</button><span id="ad-replace-msg"></span></div></section>
+          <div class="actions" style="margin-top:10px"><button class="btn btn-primary" id="ad-replace" type="button">Replace code</button><span id="ad-replace-msg"></span></div>
+          <h3 style="margin-top:16px">Fix many codes (Excel)</h3>
+          <p class="muted" style="margin-top:0">First sheet, two columns: <b>Current code</b> (as on the portal) and <b>Real code</b>. Each row works like Replace code above.</p>
+          <div class="actions"><button class="btn btn-sm" id="fc-pick" type="button">Choose file</button><input type="file" id="fc-file" accept=".xlsx,.xls,.csv" hidden></div>
+          <div id="fc-out"></div></section>
         <section class="panel" id="ad-chauffeur"><div class="panel-head"><h2>Add or edit a chauffeur</h2></div>
           <div class="form-grid">
             <div class="field"><label for="cf-code">Code</label><input id="cf-code" placeholder="Type a code to load it"></div>
@@ -1963,6 +1967,43 @@
       const from = $('#ad-from-any').value.trim() || $('#ad-from').value; const to = $('#ad-to').value.trim();
       if (!from || !to) { $('#ad-replace-msg').innerHTML = '<span class="form-error">Choose a code and type the real code.</span>'; return; }
       try { const out = await api('replaceCode', { from, to }); await done(`Code ${from} → ${to}: ${out.moved} attendance(s) moved${out.merged ? ', records merged' : ''}`); } catch (err) { fail($('#ad-replace-msg'), err); }
+    };
+    // many code fixes from one file: preview, then one call
+    $('#fc-pick').onclick = () => $('#fc-file').click();
+    $('#fc-file').onchange = async e => {
+      const file = e.target.files[0]; e.target.value = '';
+      if (!file || !window.XLSX) return;
+      const out = $('#fc-out'); let rows;
+      try { const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' }); rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' }); }
+      catch (err) { out.innerHTML = '<p class="form-error">Could not read that file.</p>'; return; }
+      const hi = rows.findIndex(r => r.some(c => /code/i.test(String(c))));
+      const h = hi >= 0 ? rows[hi].map(c => String(c).trim()) : [];
+      const fi = h.findIndex(c => /current|portal|old|wrong/i.test(c)), ti = h.findIndex(c => /real|new|correct|nov master|master code/i.test(c));
+      if (hi < 0 || fi < 0 || ti < 0 || fi === ti) { out.innerHTML = '<p class="form-error">Need a header row with a "Current code" column and a "Real code" column.</p>'; return; }
+      const nc = v => { const s = String(v == null ? '' : v).trim(); return /^\d+(\.0+)?$/.test(s) ? String(parseInt(s, 10)) : s.toUpperCase(); };
+      const pairs = [], bad = [];
+      rows.slice(hi + 1).forEach((r, k) => {
+        const from = nc(r[fi]), to = nc(r[ti]), row = hi + k + 2;
+        if (!from && !to) return;
+        const err = !from || !to ? 'a code is missing' : from === to ? 'same code twice' : !M.ch[from] ? `${from} is not on the portal` : '';
+        if (err) bad.push({ row, from, to, err }); else pairs.push({ row, from, to });
+      });
+      const merge = pairs.filter(x => M.ch[x.to]).length;
+      out.innerHTML = `<div class="${bad.length ? 'warn-box' : 'ok-box'}" style="margin-top:10px"><b>${esc(file.name)}</b>: ${fmt(pairs.length)} code(s) to fix · ${fmt(merge)} will be merged into an existing chauffeur · ${fmt(pairs.length - merge)} will get the new code
+          ${bad.length ? `<br>${fmt(bad.length)} row(s) skipped: ${esc(bad.slice(0, 8).map(b => `row ${b.row} (${b.err})`).join(', '))}${bad.length > 8 ? '…' : ''}` : ''}</div>
+        ${pairs.length ? `<div class="table-wrap" style="margin-top:8px;max-height:260px"><table><thead><tr><th>Current</th><th>Name now</th><th>Real code</th><th>Name there</th><th class="n">Trainings moved</th></tr></thead><tbody>
+          ${pairs.slice(0, 300).map(x => `<tr><td>${esc(x.from)}</td><td>${esc(M.ch[x.from].name)}</td><td>${esc(x.to)}</td><td>${M.ch[x.to] ? esc(M.ch[x.to].name) : '<span class="muted">(new code)</span>'}</td><td class="n">${fmt(M.ch[x.from].att.length)}</td></tr>`).join('')}
+          </tbody></table></div>
+          <div class="actions" style="margin-top:8px"><button class="btn btn-primary" id="fc-go" type="button">Fix ${fmt(pairs.length)} code(s)</button><span id="fc-msg"></span></div>` : ''}`;
+      if (!pairs.length) return;
+      $('#fc-go').onclick = async () => {
+        const btn = $('#fc-go'); btn.disabled = true; btn.textContent = 'Fixing…';
+        try {
+          const r = await api('replaceCodes', { pairs });
+          await done(`Codes fixed: ${r.merged} merged, ${r.renamed} renamed, ${r.moved} training(s) moved${r.errors.length ? ` · ${r.errors.length} skipped` : ''}`);
+          if (r.errors.length) toast('Skipped: ' + r.errors.slice(0, 5).map(x => `row ${x.row} ${x.error}`).join('; '), 8000);
+        } catch (err) { btn.disabled = false; btn.textContent = 'Fix codes'; $('#fc-msg').innerHTML = `<span class="form-error">${esc(/Unknown action/.test(err.message) ? 'Update the Apps Script first (new version), then refresh.' : err.message)}</span>`; }
+      };
     };
     // chauffeur form
     const fill = c => {

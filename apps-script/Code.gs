@@ -13,7 +13,7 @@
 
 var SH = { CH: 'Chauffeurs', AT: 'Attendance', MO: 'Modules', US: 'Users', SE: 'Settings', RG: 'Regions', FL: 'FeedbackLinks', FI: 'Feedback Inbox', NM: 'Not in Master' };
 var USER_COLS = ['Name', 'Email', 'Role', 'Active', 'Access', 'New Password', 'Password Hash', 'Salt', 'Link Key Hash'];
-var CODE_VERSION = '2026-11-17-quiz';
+var CODE_VERSION = '2026-12-26-codes';
 var TOKEN_DAYS = 7;
 var HASH_ROUNDS = 300;
 var Q_COUNT = 8;   // rating columns Q1-Q8 in the Attendance sheet
@@ -72,6 +72,7 @@ function act_(action, me, p) {
     case 'changePassword': return withLock_(function () { return changePassword_(me, p); });
     case 'saveChauffeur': admin_(me); return withLock_(function () { return saveChauffeur_(p); });
     case 'replaceCode': admin_(me); return withLock_(function () { return replaceCode_(p); });
+    case 'replaceCodes': admin_(me); return withLock_(function () { return replaceCodes_(p); });
     case 'saveUser': admin_(me); return withLock_(function () { return saveUser_(me, p); });
     case 'saveUsers': admin_(me); return withLock_(function () { return saveUsers_(me, p); });
     case 'listUsers': admin_(me); return listUsers_();
@@ -1463,6 +1464,50 @@ function replaceCode_(p) {
   return { ok: true, moved: moved, merged: merged };
 }
 
+/** Many code fixes at once (Admin upload): [{from, to, row}]. Reads each sheet once. A bad row is reported and
+ *  skipped. When the new code already exists the two chauffeur records are merged (old row deleted), otherwise
+ *  the old record gets the new code. All attendance under the old code moves to the new one. */
+function replaceCodes_(p) {
+  var list = Array.isArray(p.pairs) ? p.pairs : [];
+  if (!list.length) throw new Error('The file has no codes.');
+  if (list.length > 1000) throw new Error('Too many rows in one file (max 1000).');
+  var ch = table_(SH.CH), cCode = col_(ch, 'Code'), cName = col_(ch, 'Name'), cId = optCol_(ch, 'Chauffeur ID');
+  var idx = {};
+  ch.rows.forEach(function (r, i) { var c = code_(r[cCode]); if (c && idx[c] === undefined) idx[c] = i; });
+  var map = {}, targets = {}, errors = [];
+  list.forEach(function (x, k) {
+    var from = code_(x && x.from), to = code_(x && x.to), row = (x && x.row) || k + 2;
+    var err = !from || !to ? 'Old or new code missing' : from === to ? 'Old and new code are the same'
+      : idx[from] === undefined ? 'Code ' + from + ' not found' : map[from] ? 'Code ' + from + ' is repeated in the file'
+      : map[to] ? 'Code ' + to + ' is itself being changed in this file' : targets[from] ? 'Code ' + from + ' is also a new code in this file' : '';
+    if (err) { errors.push({ row: row, from: from, to: to, error: err }); return; }
+    map[from] = to; targets[to] = true;
+  });
+  var del = [], merged = 0, renamed = 0;
+  Object.keys(map).forEach(function (from) {
+    var to = map[from], i = idx[from];
+    if (idx[to] !== undefined) { del.push(i); merged++; }
+    else {
+      ch.rows[i][cCode] = codeCell_(to);
+      if (cId >= 0) ch.rows[i][cId] = String(ch.rows[i][cName]).trim() + '__' + to;
+      idx[to] = i; renamed++;
+    }
+    delete idx[from];
+  });
+  if (renamed) {
+    ch.sh.getRange(2, cCode + 1, ch.rows.length, 1).setValues(ch.rows.map(function (r) { return [r[cCode]]; }));
+    if (cId >= 0) ch.sh.getRange(2, cId + 1, ch.rows.length, 1).setValues(ch.rows.map(function (r) { return [r[cId]]; }));
+  }
+  del.sort(function (a, b) { return b - a; }).forEach(function (i) { ch.sh.deleteRow(i + 2); });
+  var at = table_(SH.AT), aC = col_(at, 'Code'), moved = 0;
+  if (at.rows.length) {
+    var codes = at.sh.getRange(2, aC + 1, at.rows.length, 1).getValues();
+    codes.forEach(function (r) { var to = map[code_(r[0])]; if (to) { r[0] = codeCell_(to); moved++; } });
+    if (moved) at.sh.getRange(2, aC + 1, at.rows.length, 1).setValues(codes);
+  }
+  return { ok: true, merged: merged, renamed: renamed, moved: moved, errors: errors };
+}
+
 function listUsers_() {
   ensureCols_(SH.US, USER_COLS);
   var t = table_(SH.US);
@@ -1728,7 +1773,7 @@ function saveSettings_(p) {
 // A 10-minute trigger (installAutoSync) rebuilds it when something changed - from the app or by editing the sheet -
 // and once a day so "Days Since Last Training" stays current. Do not type in this tab: it is overwritten.
 var MV_SHEET = 'Master View';
-var MV_WRITES = { addTraining: 1, updateEntries: 1, deleteEntries: 1, saveChauffeur: 1, replaceCode: 1, saveModule: 1, mergeModule: 1, syncMaster: 1, saveSettings: 1 };
+var MV_WRITES = { addTraining: 1, updateEntries: 1, deleteEntries: 1, saveChauffeur: 1, replaceCode: 1, replaceCodes: 1, saveModule: 1, mergeModule: 1, syncMaster: 1, saveSettings: 1 };
 
 function markDirty_() { PropertiesService.getScriptProperties().setProperty('mvDirty', '1'); }
 
