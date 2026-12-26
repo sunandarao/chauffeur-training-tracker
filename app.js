@@ -521,7 +521,7 @@
   function viewDashboard() {
     const M = S.M;
     const loc = S.dashLoc || 'All';
-    const actCh = M.scoped.filter(isActive), actAtt = M.fyAtt.filter(a => isActive(a.c)); // first tab: inactive chauffeurs left out
+    const actCh = M.scoped.filter(isActive), actAtt = M.fyAtt; // first tab: chauffeur counts are active only; every training delivered still counts
     const chs = actCh.filter(c => loc === 'All' || c.loc === loc);
     const atts = actAtt.filter(a => loc === 'All' || a.loc === loc);
     const s = summarize(chs, atts);
@@ -552,7 +552,7 @@
           : `<button class="qa" type="button" id="qa-qr">${ICON.qr}<span><b>Feedback QR</b><small>Show or download the QR</small></span></button>`}
         <button class="qa" type="button" ${goAttr('locations', { loc: L || (S.cardLoc || '') })}>${ICON.locations}<span><b>Location cards</b><small>Coverage and ranking</small></span></button>
       </div>
-      <div class="view-head"><div><h1>Training Dashboard</h1><p class="muted">${esc(M.fyLabel)} · ${dShort(M.fyStart)} to ${dShort(M.fyEnd)} · last training logged ${dShort(last)} · active chauffeurs only</p></div>
+      <div class="view-head"><div><h1>Training Dashboard</h1><p class="muted">${esc(M.fyLabel)} · ${dShort(M.fyStart)} to ${dShort(M.fyEnd)} · last training logged ${dShort(last)} · chauffeur counts: active only · trainings: all delivered</p></div>
         <div class="filters">${select('f-dloc', 'Location', ['All'].concat(M.locations), loc)}</div></div>
       ${kpis([
         { label: 'Active Chauffeurs', value: fmt(s.chauffeurs), sub: 'Inactive not counted · ' + fmt(M.scoped.filter(c => !isActive(c) && (loc === 'All' || c.loc === loc)).length) + ' left out', go: kGo.total },
