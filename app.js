@@ -2317,6 +2317,19 @@
     const r1 = v => (v == null ? '' : Math.round(v * 10) / 10), r2 = v => (v == null ? '' : Math.round(v * 100) / 100);
     const modNames = M.modules.map(m => m.name);
 
+    // one row per chauffeur: status, totals, and for every module the date(s) and L&D who trained them
+    const mm = masterMods().map(m => m.name);
+    add('Chauffeur Training Details', [['Code', 'Name', 'Location', 'Mobile', 'Driver Type', 'Category', 'Status', 'Active / Inactive', 'DOJ', 'DOL', 'Trained this FY', 'Trainings (FY)', 'Modules done (FY)', 'Manhours (FY)', 'First Training', 'Last Training', 'L&D (all)', 'Welcome Check (before)', 'Welcome Check (after)']
+      .concat(mm.map(m => m + ' (date · L&D)'), ['Modules still to do', 'Trainings before this FY'])]
+      .concat(M.chList.slice().sort((x, y) => String(x.loc).localeCompare(String(y.loc)) || String(x.name).localeCompare(String(y.name))).map(c => {
+        const fy = c.att.filter(t => t.inFY).sort((x, y) => x.date.localeCompare(y.date)), done = {};
+        fy.forEach(t => { (done[t.module] = done[t.module] || []).push(t); });
+        const q = x => (x ? `${x.score}/${x.outOf} (${x.date})` : '');
+        return [c.code, c.name, c.loc, c.mobile, c.type, c.cat, c.status || '', isActive(c) ? 'Active' : 'Inactive', c.doj, c.dol, fy.length ? 'Yes' : 'No', fy.length, Object.keys(done).length, r1(c.mins / 60), c.first, c.last, Object.keys(c.trainers).join(', '), q(c.pre), q(c.post)]
+          .concat(mm.map(m => (done[m] ? done[m].map(t => `${t.date} · ${t.trainer}`).join('; ') : '')), [mm.filter(m => !done[m]).join(', '), c.att.length - fy.length]);
+      })),
+    [10, 26, 16, 12, 11, 11, 12, 10, 11, 11, 9, 9, 9, 9, 11, 11, 24, 14, 14].concat(mm.map(() => 26), [40, 10]));
+
     add('Attendance', [['Date', 'Chauffeur Code', 'Chauffeur Name', 'Location', 'Module', 'Duration (mins)', 'L&D', 'Remarks'].concat(Q_LABELS.map((q, i) => `Q${i + 1} ${q}`), ['Avg Rating', 'In FY'])]
       .concat(M.att.slice().sort((a, b) => a.date.localeCompare(b.date)).map(a => [a.date, a.code, a.c ? a.c.name : '', a.loc, a.module, a.mins, a.trainer, a.remarks].concat(a.q.map(v => (v === '' ? '' : v)), [r2(a.rating), a.inFY ? 'Yes' : 'No']))),
     [12, 12, 26, 16, 34, 10, 18, 22, 8, 8, 8, 8, 8, 8, 8, 8, 9, 7]);
